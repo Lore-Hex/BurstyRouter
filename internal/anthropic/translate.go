@@ -121,7 +121,28 @@ type openAIToolFunction struct {
 	Parameters  any    `json:"parameters,omitempty"`
 }
 
-var anthropicLogOnce sync.Map
+// logOnce dedup state.
+//
+// The keys are caller-supplied: "content_block:<type>" and "top:<field>" come
+// straight from the JSON a client sends to /v1/messages, which is an
+// unauthenticated, network-reachable endpoint on a default install. A sync.Map
+// with LoadOrStore and no eviction therefore retained one entry per distinct
+// field name a client chose to invent, forever, and emitted a log line for
+// each — unbounded memory plus unbounded write amplification, from a request
+// body.
+//
+// Bound the number of distinct keys. Past the ceiling nothing new is recorded
+// and nothing new is logged: the point of logOnce is to surface a handful of
+// real compatibility gaps once, and a caller that has already produced this
+// many distinct keys is fuzzing rather than reporting.
+const maxLogOnceKeys = 256
+
+var (
+	anthropicLogOnceMu        sync.Mutex
+	anthropicLogOnceKeys      = make(map[string]struct{}, maxLogOnceKeys)
+	anthropicLogOnceSaturated bool
+)
+
 var makeMessageID = newMessageID
 
 // TranslateRequest converts an Anthropic /v1/messages request into an
@@ -556,9 +577,22 @@ func apiError(status int, message string) *Error {
 }
 
 func logOnce(key, message string) {
-	if _, loaded := anthropicLogOnce.LoadOrStore(key, struct{}{}); loaded {
+	anthropicLogOnceMu.Lock()
+	if _, seen := anthropicLogOnceKeys[key]; seen {
+		anthropicLogOnceMu.Unlock()
 		return
 	}
+	if len(anthropicLogOnceKeys) >= maxLogOnceKeys {
+		first := !anthropicLogOnceSaturated
+		anthropicLogOnceSaturated = true
+		anthropicLogOnceMu.Unlock()
+		if first {
+			log.Printf("bursty anthropic: %d distinct compatibility warnings reached; suppressing further ones", maxLogOnceKeys)
+		}
+		return
+	}
+	anthropicLogOnceKeys[key] = struct{}{}
+	anthropicLogOnceMu.Unlock()
 	log.Print(message)
 }
 
