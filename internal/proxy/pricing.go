@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
 
@@ -116,23 +117,49 @@ func priceMicroPerToken(pricing map[string]any, entry map[string]any, tokenPrice
 	return 0, false
 }
 
+// maxTokenPriceUSD is a sanity ceiling, not a business rule: a per-token price
+// above a million dollars is a broken catalog, not an expensive model.
+const maxTokenPriceUSD = 1e6
+
+// usableTokenPrice rejects a per-token price that cannot be spent against.
+//
+// Prices come from the model catalog over HTTP, so they are untrusted.
+// strconv.ParseFloat accepts "NaN", "Inf" and hex-float forms, and Go's
+// float64->int64 conversion SATURATES rather than erroring, so a hostile or
+// merely broken value reaches the spend accumulator as math.MaxInt64 or as a
+// negative number. A negative price makes accumulated spend go DOWN on every
+// request, so a spend ceiling never trips. Reject instead: the caller already
+// handles an unknown price.
+func usableTokenPrice(value float64) (float64, bool) {
+	if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > maxTokenPriceUSD {
+		return 0, false
+	}
+	return value, true
+}
+
 func numericField(fields map[string]any, key string) (float64, bool) {
 	if fields == nil {
 		return 0, false
 	}
 	switch value := fields[key].(type) {
 	case float64:
-		return value, true
+		return usableTokenPrice(value)
 	case int:
-		return float64(value), true
+		return usableTokenPrice(float64(value))
 	case int64:
-		return float64(value), true
+		return usableTokenPrice(float64(value))
 	case json.Number:
 		parsed, err := strconv.ParseFloat(string(value), 64)
-		return parsed, err == nil
+		if err != nil {
+			return 0, false
+		}
+		return usableTokenPrice(parsed)
 	case string:
 		parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-		return parsed, err == nil
+		if err != nil {
+			return 0, false
+		}
+		return usableTokenPrice(parsed)
 	default:
 		return 0, false
 	}
