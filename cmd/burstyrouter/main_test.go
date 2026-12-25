@@ -61,7 +61,7 @@ func TestKeepsBurstyNames(t *testing.T) {
 	}
 	out, err := run("-help").CombinedOutput()
 	help := strings.ReplaceAll(string(out), home, "") // default paths are not names
-	if err != nil || strings.Contains(help, "ALLROUTER_") || !strings.HasPrefix(help, `Usage: burstyrouter [flags]
+	if err != nil || strings.Contains(strings.ToLower(help), "allrouter") || !strings.HasPrefix(help, `Usage: burstyrouter [flags]
        burstyrouter claude [flags] [-- args...]
        burstyrouter codex  [flags] [-- args...]
        burstyrouter doctor [flags]
@@ -165,7 +165,7 @@ func TestKeepsBurstyNames(t *testing.T) {
 			t.Errorf("no metric %s", name)
 		}
 	}
-	if strings.Contains(metrics+string(dashboard), "allrouter") {
+	if strings.Contains(strings.ToLower(metrics+string(dashboard)), "allrouter") {
 		t.Errorf("a wrong name in the dashboard or in the metrics:\n%s", metrics)
 	}
 
