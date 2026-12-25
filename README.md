@@ -1,184 +1,70 @@
 # BurstyRouter
 
-BurstyRouter is a local-first OpenAI-compatible and Anthropic-compatible proxy: send requests to your local rig first, burst to TrustedRouter when local is full, failing, or missing the model, and never lose a request just because the machine under your desk is busy.
+[![CI](https://github.com/Lore-Hex/BurstyRouter/actions/workflows/ci.yml/badge.svg)](https://github.com/Lore-Hex/BurstyRouter/actions/workflows/ci.yml)
+[![License: Elastic-2.0](https://img.shields.io/badge/License-Elastic--2.0-blue.svg)](LICENSE)
 
-Your prompts stay on your machine by default — and when a request does burst off-box, it goes to [TrustedRouter](https://trustedrouter.com), an **end-to-end encrypted, attested gateway** with encrypted (confidential-compute) LLM endpoints that go **well beyond zero-data-retention**. So even the overflow is private and verifiable — not handed to a black-box router that can log it. See [Private by design](#private-by-design).
+Run your coding agent on your own hardware, and only pay for the cloud when your hardware can't keep up.
 
-```text
-brew tap Lore-Hex/homebrew-tap && brew install burstyrouter
-export TRUSTEDROUTER_API_KEY="tr_..." # optional: enables cloud passthrough/bursting
-burstyrouter
-Point your tools at http://localhost:8383/v1
+```bash
+go install github.com/Lore-Hex/BurstyRouter/cmd/burstyrouter@latest
+
+burstyrouter claude               # Claude Code, your local model first
+burstyrouter codex                # Codex, your local model first
+burstyrouter claude -cloud=off    # your local model only
+burstyrouter doctor               # what works, what doesn't, how to fix it
 ```
 
-Alternates: `go install github.com/Lore-Hex/BurstyRouter/cmd/burstyrouter@latest`, download a binary from the [latest release](https://github.com/Lore-Hex/BurstyRouter/releases/latest), or run the Docker image you build from this repo.
+BurstyRouter is one address for all your models. It sends each request to Ollama, LM Studio, llama.cpp or vLLM on your machine, and moves it to the cloud when the local model is busy, down, too small for the prompt, or slower than you allow for a streamed answer. To use the cloud, set a [TrustedRouter](https://trustedrouter.com) key, say which cloud model stands in for your local one, and set a daily limit if you like:
 
-## Private by design
+```bash
+export TRUSTEDROUTER_API_KEY="..."
+burstyrouter claude -burst-fallback-model z-ai/glm-5.4 -max-cloud-spend 5
+```
 
-BurstyRouter is local-first, so most requests never leave your machine. The privacy story is what makes the *overflow* safe too.
+## BurstyRouter and AllRouter
 
-When a request bursts, the default target is **TrustedRouter — an end-to-end encrypted AI gateway that runs inside an attested Trusted Execution Environment (TEE)**. The gateway is cryptographically attested to match its open-source code, so **no one — not even TrustedRouter's own operators — can read your prompts or completions**. There are no prompt/output logs, the control plane holds metadata only, and the router **fails closed if attestation can't be verified**.
+They are the same program. The code lives in [AllRouter](https://github.com/Lore-Hex/AllRouter), and each BurstyRouter release uses the AllRouter release of the same version. If you are new here, use AllRouter. If you already use BurstyRouter, its names stay:
 
-**Beyond ZDR — encrypted all the way to the model.** Zero-data-retention means a provider promises not to *keep* your prompt; it can still *see* it. TrustedRouter goes further. Pin sensitive traffic to a privacy route and the guarantee travels with the request:
-
-- `trustedrouter/zdr` — zero-data-retention providers only.
-- `trustedrouter/e2e` — **end-to-end encrypted to confidential-compute (encrypted) LLM endpoints**, so the prompt stays encrypted through the gateway *and* at the model itself. This is the tier other routers don't offer.
-
-**Verifiable, not "trust us."** TrustedRouter publishes the running source commit, image reference, image digest, and attestation path on a public [trust page](https://trust.trustedrouter.com) — you can check what code handled your request. `burstyrouter` speaks the same OpenAI/Anthropic APIs as everything else, but a burst to TrustedRouter lands somewhere you can cryptographically verify, unlike a black-box router (OpenRouter and other intermediaries) that can quietly log prompts.
-
-You stay in control of *whether* traffic leaves at all — see [Cloud Controls](#cloud-controls) — and TrustedRouter guarantees it's private *when* it does.
-
-## Routing Contract
-
-| Request directive or condition | Behavior |
-| --- | --- |
-| No directive | Local first when `-local-url` is configured; TrustedRouter when local is absent. |
-| `-alias gpt-4o=llama3.2` and request `model: "gpt-4o"` | Local first; forwards to local as `llama3.2`, but any burst uses the original `gpt-4o` id. |
-| `model: "local/<name>"` | Forced local; forwards to local as `<name>`. |
-| `provider.only: ["local"]` | Forced local; strips `provider` before local forwarding. |
-| `provider.order: ["local"]` | Local preference, not a hard pin; can still burst when the model is burst-capable. |
-| Any non-local provider in `provider.only` or `provider.order` | Forced TrustedRouter. |
-| Local-native id with no `/`, no alias, and no fallback model | Effectively local-only; local full returns `429`, and local errors surface without a doomed burst. |
-| Local-native id with `-burst-fallback-model` set | Can burst; BurstyRouter substitutes the fallback model only in the burst body. |
-| Local semaphore full | Bursts to TrustedRouter when not forced, TR is configured, and the model is burst-capable; otherwise returns `429`. |
-| Local connect error, `429`, `5xx`, or model-missing `404` | Bursts to TrustedRouter when `-burst-on-error=true`, not forced, TR is configured, and the model is burst-capable. |
-| Local headers arrive but the first body byte exceeds `-local-slow-after` | Bursts to TrustedRouter when the deadline is enabled, not forced, cloud egress is allowed, TR is configured, and the model is burst-capable. |
-| `/v1/messages` with an alias or `local/<name>` | Local-capable: translates Anthropic Messages to local OpenAI chat/completions, then translates the response (and streaming events) back. Bursts send the original Anthropic body. |
-| `/v1/messages` with an unmapped Claude cloud id | Raw TrustedRouter passthrough, preserving the Anthropic body. |
-| `/v1/responses` | TrustedRouter-only raw passthrough; local-forced requests return `400`, local-only mode returns `501`, and upstream `404` maps to a Bursty `501`. |
-
-## Configuration
-
-| Flag | Env | Default |
+| | BurstyRouter | AllRouter |
 | --- | --- | --- |
-| `-listen` | `BURSTY_LISTEN` | `:8383` |
-| `-local-url` | `BURSTY_LOCAL_URL` | `""` |
-| `-tr-api-key` | `TRUSTEDROUTER_API_KEY` | `""` |
-| `-tr-base-url` | `BURSTY_TR_BASE_URL` | `https://api.quillrouter.com/v1` |
-| `-tr-catalog-url` | `BURSTY_TR_CATALOG_URL` | `https://trustedrouter.com/v1` |
-| `-local-max-concurrency` | `BURSTY_LOCAL_MAX_CONCURRENCY` | `4` |
-| `-local-queue-wait` | `BURSTY_LOCAL_QUEUE_WAIT` | `0s` |
-| `-local-slow-after` | `BURSTY_LOCAL_SLOW_AFTER` | `0s` |
-| `-burst-on-error` | `BURSTY_BURST_ON_ERROR` | `true` |
-| `-burst-fallback-model` | `BURSTY_BURST_FALLBACK_MODEL` | `""` |
-| `-alias from=to` | `BURSTY_ALIASES=a=b,c=d` | `""` |
-| `-savings-reference` | `BURSTY_SAVINGS_REFERENCE` | `""` |
-| `-state-file` | `BURSTY_STATE_FILE` | `$XDG_STATE_HOME/bursty/state.json` or `~/.bursty/state.json`; `""` disables |
-| `-cloud` | `BURSTY_CLOUD` | `auto` |
-| `-max-cloud-spend` | `BURSTY_MAX_CLOUD_SPEND` | `0` |
-| `-sse-batch-window` | `BURSTY_SSE_BATCH_WINDOW` | `0s` |
-| `-sse-batch-max-bytes` | `BURSTY_SSE_BATCH_MAX_BYTES` | `4096` |
-| `-no-autodetect` | none | `false` |
-| `-version` | none | `false` |
-| `-token` | `BURSTY_TOKEN` | `""` |
+| Command | `burstyrouter` | `allrouter` |
+| Settings | `BURSTY_…` | `ALLROUTER_…` |
+| Headers | `X-Bursty-Route`, … | `X-AllRouter-Route`, … |
+| Block in JSON answers | `"bursty"` | `"allrouter"` |
+| Metrics | `bursty_…` | `allrouter_…` |
+| Saved totals (unless `XDG_STATE_HOME` or `-state-file` says otherwise) | `~/.bursty` | `~/.allrouter` |
 
-When `-local-url` is unset, BurstyRouter probes `OLLAMA_HOST`, Ollama, LM Studio, llama.cpp, and vLLM on common localhost ports. If no local server is found, `TRUSTEDROUTER_API_KEY` enables pure cloud passthrough; without either, startup prints an actionable error. Use `-no-autodetect` to disable local probing. Set `BURSTY_TOKEN` whenever the proxy is reachable outside localhost. Auth accepts either `Authorization: Bearer <token>` or `x-api-key: <token>`.
+The [AllRouter guide](https://github.com/Lore-Hex/AllRouter/blob/main/docs/GUIDE.md) covers everything; read `BURSTY_` where it says `ALLROUTER_`. The Grafana dashboard with BurstyRouter's metric names is [here](docs/grafana-dashboard.json).
 
-Aliases map cloud-facing ids to local model ids. For example, `-alias gpt-4o=qwen2.5-coder:32b` lets tools request `gpt-4o`; local receives `qwen2.5-coder:32b`, while bursts still send `gpt-4o`.
+## Upgrading from an earlier version
 
-`-sse-batch-window` coalesces streamed chat-completions content chunks to cut egress bytes — each token otherwise spends ~150–250 bytes of SSE/JSON framing on a few bytes of content. It's off by default (zero added latency on localhost); set it (e.g. `-sse-batch-window 40ms`) when BurstyRouter is exposed over ngrok or a WAN, where per-byte egress matters. The first token always flushes immediately so time-to-first-token is unchanged, and reasoning/tool-call frames are never merged.
+The names stay, but much of the program behind them is new. The most important changes are below; the guide describes how it works now.
 
-## Claude Code On Your GPU
+**With a cloud key set, more requests can go to the cloud than before.** If prompts must stay on your own servers, start it with `-cloud=off`, each `burstyrouter claude` or `codex` too (such a session can start its own copy), or ask for `local/<model>`. BurstyRouter then never sends the request to the cloud, whatever else it says. (Your local address must be the model server itself, not another router that uses a cloud. Ollama's own cloud models, such as `gpt-oss:120b-cloud`, run at Ollama and not on your computer.)
 
-Claude Code and Anthropic SDKs can point at BurstyRouter directly. Map the Claude model id your tool sends to a local OpenAI-compatible model:
+- **Plain Claude names on `/v1/messages`** (such as `claude-sonnet-5-6`) used to try your server first. Now they go to the cloud, or fail without a key, even if your server has a model with that name. `-alias "claude-*=<your model>"` makes your server the first choice again, with the cloud as overflow. An older alias for one exact name still wins over `claude-*`, so correct it in `BURSTY_ALIASES` if its model is gone. If a model's own name on your server starts with `local/`, rename it there. In a request `local/` now always means "only local"; in an alias's target it is dropped, and the request can still go to the cloud.
+- **Requests also overflow** when the prompt is too long for the local model, when your server says that it doesn't have the model, and, with `-local-slow-after`, when a streamed answer is late on any API.
+- **`/v1/responses` runs locally first**, so Codex can use your own models. Before, only the cloud could answer it.
+- **All local servers it finds are used**, and each gets up to `-local-max-concurrency` requests at once. Before, only the first one was used. A model that you add to one of them later can take half a minute of use to be noticed there. Giving `-local-url` twice also means both now, not the last one.
+- **Some requests may no longer overflow:** answers that aren't streamed when they are only slow, embeddings under `-burst-fallback-model`, and names that aren't in the cloud's model list. An `-alias` makes the last two overflow. Don't rely on this to keep prompts at home; that takes the rule above.
+- **`-cloud=off` and `-cloud=explicit` cover every API that runs a model.** A request that would need the cloud gets status 403. With `explicit`, a request that names a cloud provider in `"provider"` still goes there, unless its `"only"` list has nothing but `local`.
+- **The cloud address is now `https://api.trustedrouter.com/v1`** (before: `api.quillrouter.com`). Change it if you set the old one in `BURSTY_TR_BASE_URL` or allow only certain addresses in a firewall.
 
-```bash
-export TRUSTEDROUTER_API_KEY="tr_..."
-burstyrouter -local-url http://127.0.0.1:11434 \
-  -tr-api-key "$TRUSTEDROUTER_API_KEY" \
-  -alias anthropic/claude-haiku-4.5=qwen2.5-coder:32b
+Who can use it:
 
-export ANTHROPIC_BASE_URL="http://127.0.0.1:8383"
-export ANTHROPIC_API_KEY="${BURSTY_TOKEN:-any-string}"
-```
+- **It listens only on your own computer** (`127.0.0.1:8383`; before, on every network it could reach). To share it, set `BURSTY_LISTEN=:8383` and `BURSTY_TOKEN`. Without a token it won't start on a network.
+- **Set `BURSTY_TOKEN` before you open a tunnel** such as ngrok, and for apps that run in a browser: without a token, other websites are refused.
+- **Anyone who has the token can change the list of backup models** in the dashboard once the cloud's model list has been read. `-config-file ""` turns saving that list off.
 
-Use the exact model id your Claude Code configuration sends on the left side of `-alias`. The local leg translates `/v1/messages` into `/v1/chat/completions`, including text, tools, tool results, and streaming. When local is full or fails and cloud egress is allowed, BurstyRouter bursts the original Anthropic request body to TrustedRouter.
+For your scripts:
 
-Coding agents send your source, secrets, and internal context in every prompt. Running them local-first keeps that on your machine, and the bursts land on TrustedRouter's [end-to-end encrypted, attested gateway](#private-by-design) — add `-alias …=trustedrouter/e2e`-style routing or a `provider` directive to pin overflow to confidential-compute endpoints — rather than a router that can log your codebase.
-
-## Savings
-
-BurstyRouter keeps an honest savings meter in `/stats` and `X-Bursty-Saved-USD`. Local tokens are priced only as a labeled counterfactual using TrustedRouter catalog prices. The reference is chosen in order: the alias key for aliased requests, the requested TrustedRouter-known model, `-savings-reference`, then tokens-only with no dollars. BurstyRouter never invents a price when the catalog has no price anchor.
-
-For local model names that are not cloud ids, pair the local alias with an explicit savings reference:
-
-```bash
-burstyrouter -local-url http://127.0.0.1:11434 \
-  -tr-api-key "$TRUSTEDROUTER_API_KEY" \
-  -alias gpt-4o=llama3.2 \
-  -savings-reference gpt-4o
-```
-
-Cloud spend is priced from the actual model id returned by the cloud response when that model exists in the TrustedRouter catalog. Unpriced cloud usage still counts tokens in stats but counts `$0` toward the spend cap.
-
-## Cloud Controls
-
-`-cloud=auto|explicit|off` controls cloud egress. `auto` preserves normal bursting. `explicit` disables automatic bursts, so local-full requests return `429` and local errors surface, while requests that explicitly name a non-local provider can still go out. `off` disables the cloud upstream entirely; explicit cloud requests fail closed with `cloud disabled by -cloud=off`.
-
-Send `SIGHUP` to toggle runtime cloud egress between the configured mode and `off`. `/stats` reports the effective mode.
-
-`-max-cloud-spend <usd>` sets a per-UTC-day cloud spend cap. Once priced cloud spend reaches the cap, all cloud sends return `429 cloud_budget_exhausted` with `Retry-After` set to seconds until UTC midnight. Unpriced cloud usage honestly counts as `$0` toward the cap.
-
-These controls decide *whether* a prompt leaves your machine. When one does leave to the default TrustedRouter upstream, it is [end-to-end encrypted and handled by an attested TEE](#private-by-design) — so you get both: control over egress, and a private, verifiable destination when egress happens.
-
-## Bursting To Other Clouds
-
-`-tr-base-url` can point at any bearer-keyed OpenAI-compatible `/v1` base URL, including OpenRouter, Together, Groq, or your own upstream. TrustedRouter is only the default. Savings/pricing features use the TrustedRouter catalog.
-
-Note the tradeoff: TrustedRouter is the default because it is [end-to-end encrypted, attested, and log-free](#private-by-design) with encrypted endpoints beyond ZDR. Generic OpenAI-compatible routers such as OpenRouter are black boxes that can log your prompts — pointing `-tr-base-url` at one trades away that privacy guarantee. Keep the default when prompts matter.
-
-If that upstream does not implement `/v1/messages` or `/v1/responses`, BurstyRouter maps cloud passthrough `404`s to a clean `501 endpoint_not_supported` Bursty error envelope. Aliased local `/v1/messages` requests do not require the burst upstream to support Anthropic Messages.
-
-## Endpoints
-
-| Endpoint | Mode |
-| --- | --- |
-| `GET /healthz` | Local health metadata. |
-| `GET /stats` | Bursty counters; bearer-protected when `BURSTY_TOKEN` is set. |
-| `GET /ui` | Read-only savings dashboard; bearer-protected when `BURSTY_TOKEN` is set. |
-| `GET /metrics` | Prometheus text metrics; bearer-protected when `BURSTY_TOKEN` is set. |
-| `GET /v1/models` | Merged local and TrustedRouter model list. |
-| `POST /v1/chat/completions` | Local-capable, burst-capable. |
-| `POST /v1/embeddings` | Local-capable, burst-capable. |
-| `POST /v1/messages` | Local-capable Anthropic Messages translation; raw TrustedRouter passthrough for cloud. |
-| `POST /v1/responses` | TrustedRouter-only raw passthrough. |
-
-## Responses
-
-Non-streaming JSON responses get a top-level Bursty block:
-
-```json
-{
-  "bursty": {
-    "route": "local",
-    "reason": "policy"
-  }
-}
-```
-
-Every routed response also includes:
-
-```http
-X-Bursty-Route: local
-X-Bursty-Reason: policy
-```
-
-Routes are `local` or `trustedrouter`. Reasons are `policy`, `forced`, `burst-full`, `burst-error`, or `burst-slow`. Streaming responses pass through byte-for-byte and use headers only.
-
-## Stats
-
-`GET /stats` reports `in_flight_local`, `local_capacity`, `bursts_full`, `bursts_error`, `bursts_slow`, `bursts_skipped_unmapped`, `forced_local`, `forced_tr`, `requests_total`, `cloud_mode`, `cloud_blocked_budget`, `cloud_blocked_mode`, `savings`, global `routes`, `endpoint_routes` for `chat_completions`, `embeddings`, `messages`, and `responses`, and a bounded `recent` feed of the last routing decisions.
-
-## Dashboards
-
-Open `http://127.0.0.1:8383/ui` for the read-only savings odometer and live routing feed. If `BURSTY_TOKEN` is set, serve it with the same bearer token used for `/stats`.
-
-Prometheus can scrape `GET /metrics`, which exposes `bursty_requests_total`, `bursty_in_flight_local`, route, burst, savings, token, unknown-usage, cloud-spend, and cloud-blocked metrics. Import [docs/grafana-dashboard.json](docs/grafana-dashboard.json) for a starter Grafana dashboard with savings, local-vs-cloud rate, in-flight, and cloud-spend panels.
-
-## Setup
-
-Use [docs/SETUP.md](docs/SETUP.md) for a copy-paste setup reference. Run `scripts/smoke.sh` to verify a local install against Ollama. Agent harnesses can use [skills/bursty-setup/SKILL.md](skills/bursty-setup/SKILL.md) as an interactive setup skill.
+- **`kill -HUP` stops the program** (unless hangups were already ignored when it started, as under `nohup`). To turn the cloud off and on in a running server, use `kill -USR1` (macOS and Linux). A `burstyrouter claude` or `codex` session ignores it; start those with `-cloud=off`.
+- **The daily limit counts every API**, including streamed answers, at the cost TrustedRouter reports. When it is reached, a request that failed locally returns the local error; one that needs the cloud gets status 429.
+- **Error statuses and texts are different in places.** For example, errors on `/v1/messages` have Anthropic's form.
+- **Token counts:** a streamed chat answer ends with a separate usage event only if the request asks for it (`"stream_options": {"include_usage": true}`), and `input_tokens` on `/v1/messages` no longer includes cached tokens.
+- **Addresses are checked at the start.** The cloud addresses need `http://` or `https://` and no `?` or `#`. The requests it passes to your server don't follow redirects.
+- **Install with `go install`**, as above. The Homebrew command in the old README pointed to a formula that was never published. `scripts/smoke.sh` is gone; `burstyrouter doctor` checks the setup.
 
 ## License
 
-Elastic License 2.0. You may use, copy, modify, and redistribute BurstyRouter, but you may not offer it to third parties as a managed service.
+Elastic License 2.0: use, change and share it freely, but don't offer a substantial set of its features to others as a hosted or managed service.
