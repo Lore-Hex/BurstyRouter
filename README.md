@@ -47,7 +47,7 @@ The names stay, but much of the program behind them is new. The most important c
 - **`/v1/responses` runs locally first**, so Codex can use your own models. Before, only the cloud could answer it.
 - **All local servers it finds are used**, and each gets up to `-local-max-concurrency` requests at once. Before, only the first one was used. A model that you add to one of them later can take half a minute of use to be noticed there. Giving `-local-url` twice also means both now, not the last one.
 - **Some requests may no longer overflow:** answers that aren't streamed when they are only slow, embeddings under `-burst-fallback-model`, and names that aren't in the cloud's model list. An `-alias` makes the last two overflow. Don't rely on this to keep prompts at home; that takes the rule above.
-- **`-cloud=off` and `-cloud=explicit` cover every API that runs a model.** A request that would need the cloud gets status 403. With `explicit`, a request that names a cloud provider in `"provider"` still goes there, unless it asks for `local` too.
+- **`-cloud=off` and `-cloud=explicit` cover every API that runs a model.** A request that would need the cloud gets status 403. With `explicit`, a request that names a cloud provider in `"provider"` still goes there, unless its `"only"` list has nothing but `local`.
 - **The cloud address is now `https://api.trustedrouter.com/v1`** (before: `api.quillrouter.com`). Change it if you set the old one in `BURSTY_TR_BASE_URL` or allow only certain addresses in a firewall.
 
 Who can use it:
