@@ -149,18 +149,23 @@ func TestKeepsBurstyNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, metrics := call(http.MethodGet, "/metrics", "secret", "")
-	shown := regexp.MustCompile(`\w*bursty\w*_\w+`).FindAllString(string(dashboard), -1)
-	for _, name := range append(shown, "bursty_requests_total", "bursty_usage_unknown_total",
+	for _, name := range []string{"bursty_cloud_spend_usd_total", "bursty_in_flight_local", "bursty_route_total", "bursty_saved_usd_total"} {
+		if n := len(regexp.MustCompile(`\b`+name+`\b`).FindAll(dashboard, -1)); n != 1 {
+			t.Errorf("%s is in the dashboard %d times", name, n)
+		}
+	}
+	for _, name := range []string{
+		"bursty_cloud_spend_usd_total", "bursty_in_flight_local", "bursty_saved_usd_total", "bursty_requests_total", "bursty_usage_unknown_total",
 		`bursty_route_total{route="local"} 1`, `bursty_route_total{route="trustedrouter"} 0`,
 		`bursty_bursts_total{reason="full"}`, `bursty_bursts_total{reason="error"}`, `bursty_bursts_total{reason="skipped_unmapped"}`,
 		`bursty_bursts_total{reason="slow"}`, `bursty_bursts_total{reason="context"}`,
 		`bursty_cloud_blocked_total{reason="budget"}`, `bursty_cloud_blocked_total{reason="mode"}`,
-		`bursty_local_tokens_total{kind="prompt"}`, `bursty_local_tokens_total{kind="completion"}`) {
+		`bursty_local_tokens_total{kind="prompt"}`, `bursty_local_tokens_total{kind="completion"}`} {
 		if !regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(name) + `(?:[{ ]|$)`).MatchString(metrics) {
 			t.Errorf("no metric %s", name)
 		}
 	}
-	if len(shown) == 0 || strings.Contains(metrics+string(dashboard), "allrouter") {
+	if strings.Contains(metrics+string(dashboard), "allrouter") {
 		t.Errorf("a wrong name in the dashboard or in the metrics:\n%s", metrics)
 	}
 

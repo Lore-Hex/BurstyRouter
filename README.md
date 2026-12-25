@@ -42,19 +42,19 @@ The names stay, but much of the program behind them is new. The most important c
 
 **With a cloud key set, more requests can go to the cloud than before.** If prompts must stay on your own servers, start it with `-cloud=off`, or ask for `local/<model>`. BurstyRouter then never sends the request to the cloud, whatever else it says. (Your local address must be the model server itself, not another router that uses a cloud.)
 
-- **Plain Claude names on `/v1/messages`** (such as `claude-sonnet-5-6`) used to try your server first. Now they go to the cloud, or fail without a key, even if your server has a model with that name. `-alias "claude-*=<your model>"` makes your server the first choice again, with the cloud as overflow. An older alias for one exact name still wins over `claude-*`, so correct it in `BURSTY_ALIASES` if its model is gone. If the model's own name starts with `local/`, rename it on your server: that prefix now always means "only local" and isn't part of the name.
+- **Plain Claude names on `/v1/messages`** (such as `claude-sonnet-5-6`) used to try your server first. Now they go to the cloud, or fail without a key, even if your server has a model with that name. `-alias "claude-*=<your model>"` makes your server the first choice again, with the cloud as overflow. An older alias for one exact name still wins over `claude-*`, so correct it in `BURSTY_ALIASES` if its model is gone. If a model's own name on your server starts with `local/`, rename it there. In a request `local/` now always means "only local"; in an alias's target it is dropped, and the request can still go to the cloud.
 - **Requests also overflow** when the prompt is too long for the local model, when your server says that it doesn't have the model, and, with `-local-slow-after`, when a streamed answer is late on any API.
 - **`/v1/responses` runs locally first**, so Codex can use your own models. Before, only the cloud could answer it.
-- **All local servers it finds are used**, and each gets up to `-local-max-concurrency` requests at once. Before, only the first one was used. Giving `-local-url` twice also means both now, not the last one.
+- **All local servers it finds are used**, and each gets up to `-local-max-concurrency` requests at once. Before, only the first one was used. A model that you add to one of them later can take half a minute of use to be noticed there. Giving `-local-url` twice also means both now, not the last one.
 - **Some requests may no longer overflow:** answers that aren't streamed when they are only slow, embeddings under `-burst-fallback-model`, and names that aren't in the cloud's model list. An `-alias` makes the last two overflow. Don't rely on this to keep prompts at home; that takes the rule above.
-- **`-cloud=off` and `-cloud=explicit` cover every API that runs a model.** A request that would need the cloud gets status 403. With `explicit`, a request that names a cloud provider in `"provider"` still goes there.
+- **`-cloud=off` and `-cloud=explicit` cover every API that runs a model.** A request that would need the cloud gets status 403. With `explicit`, a request that names a cloud provider in `"provider"` still goes there, unless it asks for `local` too.
 - **The cloud address is now `https://api.trustedrouter.com/v1`** (before: `api.quillrouter.com`). Change it if you set the old one in `BURSTY_TR_BASE_URL` or allow only certain addresses in a firewall.
 
 Who can use it:
 
 - **It listens only on your own computer** (`127.0.0.1:8383`; before, on every network it could reach). To share it, set `BURSTY_LISTEN=:8383` and `BURSTY_TOKEN`. Without a token it won't start on a network.
 - **Set `BURSTY_TOKEN` before you open a tunnel** such as ngrok, and for apps that run in a browser: without a token, other websites are refused.
-- **Anyone who has the token can change the list of backup models** in the dashboard while the cloud is on. `-config-file ""` turns saving that list off.
+- **Anyone who has the token can change the list of backup models** in the dashboard once the cloud's model list has been read. `-config-file ""` turns saving that list off.
 
 For your scripts:
 
