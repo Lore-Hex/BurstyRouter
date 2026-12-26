@@ -6,13 +6,15 @@
 Run your coding agent on your own hardware, and only pay for the cloud when your hardware can't keep up.
 
 ```bash
-go install github.com/Lore-Hex/BurstyRouter/cmd/burstyrouter@latest
+brew install lore-hex/tap/burstyrouter
 
 burstyrouter claude               # Claude Code, your local model first
 burstyrouter codex                # Codex, your local model first
 burstyrouter claude -cloud=off    # your local model only
 burstyrouter doctor               # what works, what doesn't, how to fix it
 ```
+
+Without Homebrew: `go install github.com/Lore-Hex/BurstyRouter/cmd/burstyrouter@latest`, or [download it](https://github.com/Lore-Hex/BurstyRouter/releases/latest) for Linux or Windows.
 
 BurstyRouter is one address for all your models. It sends each request to Ollama, LM Studio, llama.cpp or vLLM on your machine, and moves it to the cloud when the local model is busy, down, too small for the prompt, or slower than you allow for a streamed answer. To use the cloud, set a [TrustedRouter](https://trustedrouter.com) key, say which cloud model stands in for your local one, and set a daily limit if you like:
 
@@ -33,6 +35,7 @@ They are the same program. The code lives in [AllRouter](https://github.com/Lore
 | Block in JSON answers | `"bursty"` | `"allrouter"` |
 | Metrics | `bursty_…` | `allrouter_…` |
 | Saved totals (unless `XDG_STATE_HOME` or `-state-file` says otherwise) | `~/.bursty` | `~/.allrouter` |
+| Backup models set in the dashboard | `~/.config/bursty` | `~/.config/allrouter` |
 
 The [AllRouter guide](https://github.com/Lore-Hex/AllRouter/blob/main/docs/GUIDE.md) covers everything; read `BURSTY_` where it says `ALLROUTER_`. The Grafana dashboard with BurstyRouter's metric names is [here](docs/grafana-dashboard.json).
 
@@ -63,7 +66,7 @@ For your scripts:
 - **Error statuses and texts are different in places.** For example, errors on `/v1/messages` have Anthropic's form.
 - **Token counts:** a streamed chat answer ends with a separate usage event only if the request asks for it (`"stream_options": {"include_usage": true}`), and `input_tokens` on `/v1/messages` no longer includes cached tokens.
 - **Addresses are checked at the start.** The cloud addresses need `http://` or `https://` and no `?` or `#`. The requests it passes to your server don't follow redirects.
-- **Install with `go install`**, as above. The Homebrew command in the old README pointed to a formula that was never published. `scripts/smoke.sh` is gone; `burstyrouter doctor` checks the setup.
+- **Install as above.** With Homebrew, use the full name `lore-hex/tap/burstyrouter`; the two commands in the old README never worked. `scripts/smoke.sh` is gone; `burstyrouter doctor` checks the setup.
 
 ## License
 

@@ -2,7 +2,7 @@ module github.com/Lore-Hex/BurstyRouter
 
 go 1.26.0
 
-require github.com/Lore-Hex/AllRouter v0.0.0-20261225171655-0c4ef0b00a47
+require github.com/Lore-Hex/AllRouter v0.1.0
 
 require (
 	github.com/Lore-Hex/trusted-router-go v0.9.0 // indirect
